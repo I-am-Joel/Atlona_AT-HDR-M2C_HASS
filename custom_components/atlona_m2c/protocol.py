@@ -20,6 +20,7 @@ import asyncio
 import json
 import logging
 import re
+import secrets
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -770,16 +771,27 @@ class WebSession:
                 await self._get({"a": "command", "cmd": cmd, "p1": p1})
 
     async def upload_firmware(self, filename: str, content: bytes) -> UploadReply:
-        """Send a firmware file and return what the unit answered."""
+        """Send a firmware file and return what the unit answered.
+
+        The body is built by hand, byte for byte like the unit's own page and ``curl``
+        send it: ``Content-Disposition`` first, then ``Content-Type``. The usual
+        helper puts them the other way round, and the unit's firmware update was
+        seen to answer ``2`` and do nothing when sent that form.
+        """
+        boundary = "----------------------------" + secrets.token_hex(12)
+        safe_name = re.sub(r'[^A-Za-z0-9._-]', "_", filename) or "firmware.bin"
+        head = (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="f"; filename="{safe_name}"\r\n'
+            "Content-Type: application/octet-stream\r\n\r\n"
+        ).encode("ascii")
+        tail = f"\r\n--{boundary}--\r\n".encode("ascii")
         async with self._lock:
-            form = aiohttp.FormData()
-            form.add_field(
-                "f", content, filename=filename, content_type="application/octet-stream"
-            )
             try:
                 async with self._session.post(
                     f"{self._base}/action.html",
-                    data=form,
+                    data=head + content + tail,
+                    headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
                     timeout=aiohttp.ClientTimeout(total=WEB_UPLOAD_TIMEOUT),
                 ) as resp:
                     body = (await resp.read()).decode("utf-8", errors="replace").strip()

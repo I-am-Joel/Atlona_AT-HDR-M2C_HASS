@@ -176,7 +176,14 @@ def _sync(hass: HomeAssistant, entry: AtlonaConfigEntry, coordinator: AtlonaCoor
     if data is None:
         return
     dev_reg = dr.async_get(hass)
-    device = dev_reg.async_get_device(identifiers={(DOMAIN, entry.entry_id)})
+    device = next(
+        (
+            found
+            for found in dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
+            if (DOMAIN, entry.entry_id) in found.identifiers
+        ),
+        None,
+    )
     if device is not None:
         changes: dict[str, object] = {}
         if data.firmware and device.sw_version != data.firmware:

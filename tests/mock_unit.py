@@ -73,6 +73,7 @@ class MockUnit:
         self.refuse: set[str] = set()  # commands that get "Command FAILED"
         self.fw_status_sequence: list[int] = [1, 65]
         self.fw_uploads: list[int] = []
+        self.fw_raw_heads: list[bytes] = []
         self.fw_reply = "1"
         self.fw_http_status = 200
         self.reboot_ignored = False  # REBOOT is accepted but nothing restarts
@@ -375,10 +376,17 @@ class MockUnit:
         client = self._client(request)
         if client not in self.web_logged:
             return web.Response(text="")
-        data = await request.post()
-        field = data.get("f")
-        size = len(field.file.read()) if field is not None and hasattr(field, "file") else 0
-        self.fw_uploads.append(size)
+        raw = await request.read()
+        self.fw_raw_heads.append(raw[:400])
+        # Behave like the unit that answered "2": the part must start with
+        # Content-Disposition (as curl and the unit's own page send it).
+        part_head = raw.split(b"\r\n\r\n", 1)[0].lower().split(b"\r\n")[1:]
+        if not part_head or not part_head[0].startswith(b"content-disposition:"):
+            return web.Response(text="2", status=self.fw_http_status)
+        marker = b"\r\n\r\n"
+        body_start = raw.index(marker) + len(marker)
+        boundary_end = raw.rfind(b"\r\n--")
+        self.fw_uploads.append(max(0, boundary_end - body_start))
         return web.Response(text=self.fw_reply, status=self.fw_http_status)
 
     @staticmethod

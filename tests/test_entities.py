@@ -61,7 +61,7 @@ async def test_device_registered(hass: HomeAssistant, unit: MockUnit) -> None:
     """The device carries the MAC address and firmware version."""
     entry = entry_for(unit)
     await setup(hass, entry)
-    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, entry.entry_id)})
+    device = next(d for d in dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id) if (DOMAIN, entry.entry_id) in d.identifiers)
     assert device is not None
     assert device.sw_version == "1.1.44"
     assert ("mac", "b8:98:b0:00:99:ad") in device.connections
@@ -233,7 +233,7 @@ async def test_refresh_button_and_action(hass: HomeAssistant, unit: MockUnit) ->
     assert float(hass.states.get(eid(hass, entry, "number", "audio_delay")).state) == 40
 
     unit.state["AudioDelay"] = 55
-    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, entry.entry_id)})
+    device = next(d for d in dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id) if (DOMAIN, entry.entry_id) in d.identifiers)
     await hass.services.async_call(
         DOMAIN, "refresh", {"delay": 0.1, "device_id": [device.id]}, blocking=True
     )

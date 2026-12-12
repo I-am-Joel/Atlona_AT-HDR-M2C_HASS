@@ -379,7 +379,8 @@ async def _run_update(
         _LOGGER.warning("The unit at %s refused the firmware upload: %s", coordinator.host, reply.describe())
         return FirmwareResult(
             False,
-            f"The unit did not accept the upload ({reply.describe()}). Nothing was changed.",
+            f"The unit did not accept the upload ({reply.describe()}); it did not start updating. "
+            "Nothing was changed.",
             before,
             expected=expected,
         )

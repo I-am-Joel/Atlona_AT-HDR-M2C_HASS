@@ -551,3 +551,17 @@ async def test_upload_step_can_record_a_version(hass: HomeAssistant, unit: MockU
         good = await submit(hass, form, {"file": FILE_ID, "version": "1.1.44"})
     assert good["type"] is FlowResultType.MENU
     assert hass.data[DOMAIN_DATA].store.records[0].version == "1.1.44"
+
+
+async def test_upload_is_sent_in_the_unit_page_format(hass: HomeAssistant, old_unit: MockUnit, tmp_path: Path) -> None:
+    """The upload body starts each part with Content-Disposition, as the unit's own page does."""
+    entry = entry_for(old_unit)
+    await setup(hass, entry)
+    use_temp_firmware_folder(hass, tmp_path)
+    confirm = await run_update(hass, entry, tmp_path)
+    await finish_update(hass, confirm)
+    assert old_unit.fw_raw_heads
+    head = old_unit.fw_raw_heads[0].lower().split(b"\r\n\r\n", 1)[0].split(b"\r\n")
+    assert head[1].startswith(b'content-disposition: form-data; name="f"; filename=')
+    assert head[2] == b"content-type: application/octet-stream"
+    assert old_unit.fw_uploads == [len(FIRMWARE_BYTES)]
