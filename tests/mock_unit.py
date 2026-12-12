@@ -10,6 +10,7 @@ import asyncio
 import json
 import re
 import socket
+import time
 from typing import Any
 
 from aiohttp import web
@@ -73,6 +74,11 @@ class MockUnit:
         self.fw_status_sequence: list[int] = [1, 65]
         self.fw_uploads: list[int] = []
         self.fw_reply = "1"
+        self.fw_http_status = 200
+        self.reboot_ignored = False  # REBOOT is accepted but nothing restarts
+        self.bad_bytes = False  # send a byte that is not valid UTF-8 on the Info page
+        self.boot_offset = 605  # seconds the unit had already been running at start
+        self._booted = time.monotonic()
         self.down_until = 0.0
         self._servers: list[asyncio.AbstractServer] = []
         self._runners: list[web.AppRunner] = []
@@ -309,22 +315,29 @@ class MockUnit:
             if client not in self.web_logged:
                 return self._json({"login_ur": 0})
             self.log.append(f"web:{cmd}")
-            if cmd == "REBOOT":
+            if cmd == "REBOOT" and not self.reboot_ignored:
                 self.firmware = self.firmware_after
                 self.web_logged.clear()
+                self._booted = time.monotonic()
+                self.boot_offset = 0
                 await self.drop_sessions()
             return self._json({"login_ur": 3})
         if client not in self.web_logged:
             return self._json({"login_ur": 0})
         if page == "info":
-            return self._json(
+            seconds = int(time.monotonic() - self._booted) + self.boot_offset
+            uptime = f"{seconds // 86400}-{seconds % 86400 // 3600}:{seconds % 3600 // 60}:{seconds % 60}"
+            reply = self._json(
                 {
                     "login_ur": 3,
-                    "info_val1": ["AT-HDR-M2C", self.firmware, "1.13", "0-0:10:5"],
+                    "info_val1": ["AT-HDR-M2C", self.firmware, "1.13", uptime],
                     "info_val2": self.info_val2,
                     "info_val3": self.info_val3,
                 }
             )
+            if self.bad_bytes:
+                return web.Response(body=reply.body.replace(b"HDMI", b"HD\xe8I"), content_type="application/json")
+            return reply
         if page == "avs":
             return self._json(
                 {
@@ -366,7 +379,7 @@ class MockUnit:
         field = data.get("f")
         size = len(field.file.read()) if field is not None and hasattr(field, "file") else 0
         self.fw_uploads.append(size)
-        return web.Response(text=self.fw_reply)
+        return web.Response(text=self.fw_reply, status=self.fw_http_status)
 
     @staticmethod
     def _json(payload: dict[str, Any]) -> web.Response:

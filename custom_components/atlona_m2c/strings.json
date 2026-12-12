@@ -117,9 +117,10 @@
       },
       "fw_upload": {
         "title": "Atlona AT-HDR-M2C HASS › Store a firmware file",
-        "description": "Choose a firmware .bin file on your computer. It is kept in the folder {folder} so it can be used on other units without uploading it again. Nothing is sent to any unit.\n\n{error}",
+        "description": "Choose a firmware .bin file on your computer. It is kept in the folder {folder} so it can be used on other units without uploading it again. The file does not say which version it is, so you can enter it here, or you will be asked when you update a unit. Nothing is sent to any unit.\n\n{error}",
         "data": {
-          "file": "Firmware file (.bin)"
+          "file": "Firmware file (.bin)",
+          "version": "Version this file contains (optional, e.g. 1.1.44)"
         }
       },
       "fw_update": {
@@ -132,7 +133,7 @@
       },
       "fw_confirm": {
         "title": "Atlona AT-HDR-M2C HASS › Confirm the firmware update",
-        "description": "Unit: {unit}\nVersion now: {version}\nFile: {file}\nSize: {size} bytes\nSHA-256: {sha}\n\nThis flashes the unit and restarts it. Do not power it off while it updates. Only this one unit is updated. {name_warning}",
+        "description": "Unit: {unit}\nVersion now: {version}\nVersion expected after the update: {expected}\nFile: {file}\nSize: {size} bytes\nSHA-256: {sha}\n\nThis flashes the unit and restarts it. Do not power it off while it updates. Only this one unit is updated. {name_warning}",
         "data": {
           "confirm": "Yes, update this unit now",
           "name_ok": "The file name does not mention M2C, and I have checked it is the right firmware"
@@ -144,6 +145,13 @@
         "data": {
           "stored": "Stored file",
           "confirm": "Yes, delete this file"
+        }
+      },
+      "fw_version": {
+        "title": "Atlona AT-HDR-M2C HASS › Which version is this file?",
+        "description": "Unit: {unit}\nFile: {file}\n\nThe file does not say which firmware version it contains, so please enter it (for example 1.1.44). The update only counts as successful if the unit restarts and then reports exactly this version.\n\n{note}",
+        "data": {
+          "version": "Version this file contains"
         }
       }
     },
@@ -162,7 +170,8 @@
       "store_failed": "That file could not be used. Details are above.",
       "choose_one": "Choose a stored file or upload one, not both and not neither.",
       "name_not_acknowledged": "Tick the second box to confirm you have checked this is the right firmware.",
-      "delete_failed": "The file could not be deleted. Details are above."
+      "delete_failed": "The file could not be deleted. Details are above.",
+      "invalid_version": "Enter a version such as 1.1.44."
     },
     "abort": {}
   },

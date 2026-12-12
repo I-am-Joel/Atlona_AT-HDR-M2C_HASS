@@ -36,6 +36,7 @@ from .const import (
     FIRMWARE_MIN_BYTES,
     FIRMWARE_POLL_SECONDS,
     FIRMWARE_REBOOT_DELAY,
+    FIRMWARE_RESTART_GRACE_SECONDS,
     FIRMWARE_WAIT_BACK_SECONDS,
 )
 from .protocol import (
@@ -69,6 +70,34 @@ class FirmwareRecord:
     size: int
     sha256: str
     added: str
+    #: The firmware version this file contains, as entered by you (never read from the file).
+    version: str | None = None
+    #: True once a unit has restarted and reported exactly this version after being updated from it.
+    verified: bool = False
+
+
+_VERSION_RE = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}$")
+_DOTTED_RE = re.compile(r"(?<!\d)(\d{1,3}\.\d{1,3}\.\d{1,3})(?!\d)")
+_COMPACT_RE = re.compile(r"(?<!\d)(\d)(\d)(\d{2})(?!\d)")
+
+
+def normalise_version(text: str) -> str | None:
+    """Return a version like ``1.1.44`` from what was typed, or None if it is not one."""
+    value = text.strip().lstrip("vV").strip()
+    return value if _VERSION_RE.match(value) else None
+
+
+def guess_version(name: str) -> str | None:
+    """Guess a version from a file name (``...-1144.BIN`` gives ``1.1.44``). Only a suggestion."""
+    stem = name.rsplit(".", 1)[0] if name.lower().endswith(".bin") else name
+    dotted = _DOTTED_RE.search(stem)
+    if dotted:
+        return dotted.group(1)
+    compact = _COMPACT_RE.search(stem)
+    if compact:
+        major, minor, patch = compact.groups()
+        return f"{major}.{minor}.{int(patch)}"
+    return None
 
 
 def looks_like_m2c(name: str) -> bool:
@@ -208,6 +237,18 @@ class FirmwareStore:
             )
         return content
 
+    async def async_set_version(self, record_id: str, version: str, *, verified: bool = False) -> None:
+        """Remember the version a stored file contains (as entered, or as proved by an update)."""
+        await self.async_load()
+        record = self._records.get(record_id)
+        if record is None:
+            return
+        if record.version == version and record.verified == verified:
+            return
+        record.version = version
+        record.verified = verified
+        await self._async_save()
+
     async def async_delete(self, record_id: str) -> str:
         """Delete a stored file (only files this integration stored)."""
         await self.async_load()
@@ -238,6 +279,7 @@ class FirmwareResult:
     message: str
     before: str | None = None
     after: str | None = None
+    expected: str | None = None
 
 
 async def async_update_unit(
@@ -245,32 +287,57 @@ async def async_update_unit(
     lock: asyncio.Lock,
     name: str,
     content: bytes,
+    expected: str,
+    store: FirmwareStore | None = None,
+    record_id: str | None = None,
 ) -> FirmwareResult:
-    """Send a firmware file to one unit and wait for it to come back."""
+    """Send a firmware file to one unit and wait for it to come back.
+
+    The update only counts as successful when the unit has really restarted and
+    reports exactly the version you said the file contains (``expected``).
+    """
     if lock.locked():
-        return FirmwareResult(False, "Another firmware update is already running.")
+        return FirmwareResult(False, "Another firmware update is already running.", expected=expected)
     async with lock:
         coordinator.updating_firmware = True
         coordinator.async_update_listeners()
-        result = FirmwareResult(False, "The update did not finish.")
+        result = FirmwareResult(False, "The update did not finish.", expected=expected)
         try:
             async with coordinator.paused():
-                result = await _run_update(coordinator, name, content)
+                result = await _run_update(coordinator, name, content, expected)
         except asyncio.CancelledError:
-            result = FirmwareResult(False, "The update was interrupted.")
+            result = FirmwareResult(False, "The update was interrupted.", expected=expected)
             raise
         except Exception as err:
             _LOGGER.exception("Firmware update failed unexpectedly")
-            result = FirmwareResult(False, f"The update stopped unexpectedly: {err}")
+            result = FirmwareResult(
+                False, f"The update stopped unexpectedly: {err}", expected=expected
+            )
         finally:
             coordinator.updating_firmware = False
             coordinator.async_update_listeners()
+            _LOGGER.warning(
+                "Firmware update of %s finished: %s (version before: %s, expected: %s, after: %s)",
+                coordinator.host,
+                "SUCCESS" if result.ok else "NOT successful",
+                result.before,
+                result.expected,
+                result.after,
+            )
             persistent_notification.async_create(
                 coordinator.hass,
-                f"{coordinator.config_entry.title}: {result.message}",
+                f"{coordinator.config_entry.title}: {result.message}\n\n"
+                f"Version before: {result.before or 'unknown'}\n"
+                f"Version expected: {result.expected or 'unknown'}\n"
+                f"Version after: {result.after or 'unknown'}",
                 title="Atlona AT-HDR-M2C HASS firmware update",
                 notification_id=f"{DOMAIN}_firmware_{coordinator.config_entry.entry_id}",
             )
+            if result.ok and store is not None and record_id is not None:
+                try:
+                    await store.async_set_version(record_id, expected, verified=True)
+                except Exception:
+                    _LOGGER.debug("Could not record the verified version", exc_info=True)
             try:
                 await coordinator.async_refresh_now()
             except Exception:
@@ -278,7 +345,9 @@ async def async_update_unit(
     return result
 
 
-async def _run_update(coordinator: AtlonaCoordinator, name: str, content: bytes) -> FirmwareResult:
+async def _run_update(
+    coordinator: AtlonaCoordinator, name: str, content: bytes, expected: str
+) -> FirmwareResult:
     web = WebSession(
         coordinator.http_session,
         coordinator.host,
@@ -290,21 +359,30 @@ async def _run_update(coordinator: AtlonaCoordinator, name: str, content: bytes)
         await web.login()
         device, _av = parse_info(await web.read("info"))
     except AtlonaError as err:
-        return FirmwareResult(False, f"Could not read the unit before the update: {err}")
+        return FirmwareResult(
+            False, f"Could not read the unit before the update: {err}", expected=expected
+        )
     before = device.firmware
     _LOGGER.warning(
-        "Firmware update of %s started (version before: %s, file %s, %d bytes)",
+        "Firmware update of %s started (version before: %s, expected after: %s, file %s, %d bytes)",
         coordinator.host,
         before,
+        expected,
         name,
         len(content),
     )
     try:
-        accepted = await web.upload_firmware(name, content)
+        reply = await web.upload_firmware(name, content)
     except AtlonaError as err:
-        return FirmwareResult(False, f"The upload failed: {err}", before)
-    if not accepted:
-        return FirmwareResult(False, "The unit did not accept the upload.", before)
+        return FirmwareResult(False, f"The upload failed: {err}", before, expected=expected)
+    if not reply.accepted:
+        _LOGGER.warning("The unit at %s refused the firmware upload: %s", coordinator.host, reply.describe())
+        return FirmwareResult(
+            False,
+            f"The unit did not accept the upload ({reply.describe()}). Nothing was changed.",
+            before,
+            expected=expected,
+        )
 
     state, code = await _watch_progress(web)
     if state == "rejected":
@@ -312,6 +390,7 @@ async def _run_update(coordinator: AtlonaCoordinator, name: str, content: bytes)
             False,
             f"The unit rejected the file (code {code}). Nothing was changed.",
             before,
+            expected=expected,
         )
     if state == "failed":
         return FirmwareResult(
@@ -319,6 +398,7 @@ async def _run_update(coordinator: AtlonaCoordinator, name: str, content: bytes)
             f"The unit reported that the update failed (code {code}). "
             "Check the unit's own web page before trying again.",
             before,
+            expected=expected,
         )
     if state != "done":
         return FirmwareResult(
@@ -326,33 +406,64 @@ async def _run_update(coordinator: AtlonaCoordinator, name: str, content: bytes)
             "The unit did not report that the update had finished. "
             "Check the unit's own web page before trying again.",
             before,
+            expected=expected,
         )
 
     # The unit's own page waits a few seconds and then sends REBOOT.
     await asyncio.sleep(FIRMWARE_REBOOT_DELAY)
+    uptime_before = None
+    try:
+        latest, _av = parse_info(await web.read("info"))
+        uptime_before = latest.uptime_seconds
+    except AtlonaError:
+        pass
     try:
         await web.command("REBOOT")
     except AtlonaError:
         pass  # the unit may close the connection as it restarts
 
-    after = await _wait_for_unit(coordinator)
+    after, restarted = await _wait_for_restart(coordinator, uptime_before)
     if after is None:
         return FirmwareResult(
             False,
             "The file was sent and the unit was told to restart, but it did not answer "
             f"again within {FIRMWARE_WAIT_BACK_SECONDS} seconds. Check it before doing anything else.",
             before,
+            expected=expected,
         )
-    if after == before:
+    if not restarted:
         return FirmwareResult(
-            True,
-            f"The unit restarted and still reports version {after}. "
-            "The file may be the version already installed.",
+            False,
+            f"The file was sent, but the unit did not restart: it is still running and reports "
+            f"version {after}. Restart it yourself (switch it off and on), then check its version.",
             before,
             after,
+            expected,
+        )
+    if after != expected:
+        return FirmwareResult(
+            False,
+            f"The unit restarted but reports version {after}, not the {expected} you said the file "
+            "contains. Check that you entered the right version and chose the right file.",
+            before,
+            after,
+            expected,
+        )
+    if before == after:
+        return FirmwareResult(
+            True,
+            f"The unit restarted and reports version {after}, as expected. "
+            "(It was already running that version.)",
+            before,
+            after,
+            expected,
         )
     return FirmwareResult(
-        True, f"Updated from version {before} to version {after}.", before, after
+        True,
+        f"Updated from version {before} to version {after}, as expected. The unit restarted.",
+        before,
+        after,
+        expected,
     )
 
 
@@ -371,10 +482,17 @@ async def _watch_progress(web: WebSession) -> tuple[str, int | None]:
     return "timeout", code
 
 
-async def _wait_for_unit(coordinator: AtlonaCoordinator) -> str | None:
-    """Wait until Telnet and the web page answer again; return the firmware version."""
+async def _wait_for_restart(
+    coordinator: AtlonaCoordinator, uptime_before: int | None
+) -> tuple[str | None, bool]:
+    """Wait for the unit to answer again after the restart command.
+
+    Returns the version it reports and whether a restart was seen: either it stopped
+    answering for a while, or its uptime went back below what it was before.
+    """
     loop = asyncio.get_running_loop()
-    end = loop.time() + FIRMWARE_WAIT_BACK_SECONDS
+    started = loop.time()
+    end = started + FIRMWARE_WAIT_BACK_SECONDS
     web = WebSession(
         coordinator.http_session,
         coordinator.host,
@@ -382,6 +500,8 @@ async def _wait_for_unit(coordinator: AtlonaCoordinator) -> str | None:
         coordinator.username,
         coordinator.password,
     )
+    went_down = False
+    last_version: str | None = None
     while loop.time() < end:
         await asyncio.sleep(FIRMWARE_BACK_STEP_SECONDS)
         telnet = TelnetSession(
@@ -392,7 +512,18 @@ async def _wait_for_unit(coordinator: AtlonaCoordinator) -> str | None:
             await telnet.close(notify=False)
             device, _av = parse_info(await web.read("info"))
         except AtlonaError:
+            went_down = True
             continue
-        if device.firmware:
-            return device.firmware
-    return None
+        if not device.firmware:
+            went_down = True
+            continue
+        last_version = device.firmware
+        uptime = device.uptime_seconds
+        uptime_reset = (
+            uptime is not None and uptime_before is not None and uptime < uptime_before
+        )
+        if went_down or uptime_reset:
+            return device.firmware, True
+        if loop.time() - started >= FIRMWARE_RESTART_GRACE_SECONDS:
+            return device.firmware, False
+    return last_version if last_version and went_down is False else None, False

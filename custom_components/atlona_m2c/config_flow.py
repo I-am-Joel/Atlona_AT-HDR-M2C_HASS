@@ -39,7 +39,9 @@ from .firmware import (
     FirmwareStore,
     FirmwareStoreError,
     async_update_unit,
+    guess_version,
     looks_like_m2c,
+    normalise_version,
 )
 from .network import async_address_answers, async_change_network, check_new_address
 from .protocol import (
@@ -308,6 +310,7 @@ class AtlonaOptionsFlow(OptionsFlow):
         self._network: dict[str, str] = {}
         self._fw_record: FirmwareRecord | None = None
         self._fw_name = ""
+        self._fw_expected = ""
         self._fw_content: bytes | None = None
         self._fw_task: asyncio.Task[None] | None = None
         self._fw_result: FirmwareResult | None = None
@@ -602,13 +605,20 @@ class AtlonaOptionsFlow(OptionsFlow):
         errors: dict[str, str] = {}
         message = ""
         if user_input is not None:
-            try:
-                name, content = await self._read_upload(user_input["file"])
-                record, is_new = await self._store.async_add(name, content)
-            except (FirmwareStoreError, ValueError) as err:
-                errors["base"] = "store_failed"
-                message = str(err)
+            typed = (user_input.get("version") or "").strip()
+            version = normalise_version(typed) if typed else None
+            if typed and version is None:
+                errors["version"] = "invalid_version"
             else:
+                try:
+                    name, content = await self._read_upload(user_input["file"])
+                    record, is_new = await self._store.async_add(name, content)
+                    if version:
+                        await self._store.async_set_version(record.id, version)
+                except (FirmwareStoreError, ValueError) as err:
+                    errors["base"] = "store_failed"
+                    message = str(err)
+            if not errors:
                 self._result = (
                     f"Stored {record.name} ({record.size:,} bytes, SHA-256 {record.sha256[:16]}...)."
                     if is_new
@@ -617,7 +627,12 @@ class AtlonaOptionsFlow(OptionsFlow):
                 return self._firmware_menu()
         return self.async_show_form(
             step_id="fw_upload",
-            data_schema=vol.Schema({vol.Required("file"): self._file_field()}),
+            data_schema=vol.Schema(
+                {
+                    vol.Required("file"): self._file_field(),
+                    vol.Optional("version"): selector.TextSelector(),
+                }
+            ),
             errors=errors,
             description_placeholders={"folder": FIRMWARE_FOLDER, "error": message},
         )
@@ -657,7 +672,7 @@ class AtlonaOptionsFlow(OptionsFlow):
                     self._fw_record = record
                     self._fw_name = record.name
                     self._fw_content = content
-                    return await self.async_step_fw_confirm()
+                    return await self.async_step_fw_version()
         fields: dict[Any, Any] = {}
         options = self._record_options()
         if options:
@@ -672,6 +687,43 @@ class AtlonaOptionsFlow(OptionsFlow):
             data_schema=vol.Schema(fields),
             errors=errors,
             description_placeholders={"unit": self._unit_name, "error": message},
+        )
+
+    async def async_step_fw_version(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Ask which version the chosen file contains (the file itself does not say)."""
+        record = self._fw_record
+        assert record is not None
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            version = normalise_version(str(user_input.get("version", "")))
+            if version is None:
+                errors["version"] = "invalid_version"
+            else:
+                self._fw_expected = version
+                await self._store.async_set_version(
+                    record.id, version, verified=record.verified and record.version == version
+                )
+                return await self.async_step_fw_confirm()
+        guess = guess_version(record.name)
+        default = record.version or guess or ""
+        if record.verified and record.version:
+            note = (
+                "A unit has already restarted and reported this version "
+                "after being updated from this file."
+            )
+        elif record.version:
+            note = "This is the version you entered for this file earlier. Check it is right."
+        elif guess:
+            note = "This is only a guess from the file name. Check it is right."
+        else:
+            note = "The file name does not show a version, so please enter it."
+        return self.async_show_form(
+            step_id="fw_version",
+            data_schema=vol.Schema(
+                {vol.Required("version", default=default): selector.TextSelector()}
+            ),
+            errors=errors,
+            description_placeholders={"unit": self._unit_name, "file": record.name, "note": note},
         )
 
     async def async_step_fw_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -702,6 +754,7 @@ class AtlonaOptionsFlow(OptionsFlow):
             description_placeholders={
                 "unit": self._unit_name,
                 "version": version,
+                "expected": self._fw_expected,
                 "file": record.name,
                 "size": f"{record.size:,}",
                 "sha": record.sha256,
@@ -719,6 +772,7 @@ class AtlonaOptionsFlow(OptionsFlow):
         self._fw_content = None
         self._fw_task = None
         self._fw_name = ""
+        self._fw_expected = ""
 
     async def async_step_fw_run(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Run the update (it carries on if this window is closed)."""
@@ -732,7 +786,15 @@ class AtlonaOptionsFlow(OptionsFlow):
 
             lock = self.hass.data[DOMAIN_DATA].firmware_lock
             real = self.hass.async_create_background_task(
-                async_update_unit(self._coordinator, lock, self._fw_name, self._fw_content),
+                async_update_unit(
+                    self._coordinator,
+                    lock,
+                    self._fw_name,
+                    self._fw_content,
+                    self._fw_expected,
+                    store,
+                    record.id,
+                ),
                 name="atlona_m2c_firmware_update",
             )
             real.add_done_callback(lambda _t: store.release(record.id))

@@ -319,6 +319,24 @@ def parse_sample_rate(text: str | None) -> float | None:
 
 
 @dataclass(frozen=True)
+class UploadReply:
+    """What the unit answered to a firmware upload (the unit answers ``1`` when it accepts)."""
+
+    status: int
+    body: str
+
+    @property
+    def accepted(self) -> bool:
+        """True when the unit accepted the file."""
+        return self.status == 200 and self.body == "1"
+
+    def describe(self) -> str:
+        """A short, safe description of the reply for messages and the log."""
+        shown = "".join(ch if ch.isprintable() else "?" for ch in self.body[:40])
+        return f"HTTP {self.status}, reply {shown!r}" if shown else f"HTTP {self.status}, empty reply"
+
+
+@dataclass(frozen=True)
 class DeviceInfo:
     """Static facts from the Info page."""
 
@@ -326,6 +344,23 @@ class DeviceInfo:
     firmware: str | None
     boot: str | None
     uptime: str | None
+
+    @property
+    def uptime_seconds(self) -> int | None:
+        """Time since the unit started, in seconds (the page shows days-hours:minutes:seconds)."""
+        return parse_uptime(self.uptime)
+
+
+_UPTIME_RE = re.compile(r"^\s*(\d+)-(\d+):(\d+):(\d+)\s*$")
+
+
+def parse_uptime(text: str | None) -> int | None:
+    """Turn ``0-1:0:35`` (days-hours:minutes:seconds) into seconds; None if unreadable."""
+    match = _UPTIME_RE.match(text or "")
+    if not match:
+        return None
+    days, hours, minutes, seconds = (int(part) for part in match.groups())
+    return ((days * 24 + hours) * 60 + minutes) * 60 + seconds
 
 
 def parse_info(payload: dict[str, Any]) -> tuple[DeviceInfo, AvInfo]:
@@ -677,7 +712,9 @@ class WebSession:
             ) as resp:
                 if resp.status != 200:
                     raise AtlonaProtocolError(f"The web page answered HTTP {resp.status}")
-                text = await resp.text()
+                # A unit can send a byte that is not valid UTF-8 (seen on the Info page),
+                # so decode leniently instead of letting the whole read fail.
+                text = (await resp.read()).decode("utf-8", errors="replace")
         except (aiohttp.ClientError, TimeoutError, OSError):
             # The error text is deliberately not passed on: it can hold the URL,
             # and the URL of a login request holds the password.
@@ -732,8 +769,8 @@ class WebSession:
                 await self.login()
                 await self._get({"a": "command", "cmd": cmd, "p1": p1})
 
-    async def upload_firmware(self, filename: str, content: bytes) -> bool:
-        """Send a firmware file. Returns True when the unit accepted the upload."""
+    async def upload_firmware(self, filename: str, content: bytes) -> UploadReply:
+        """Send a firmware file and return what the unit answered."""
         async with self._lock:
             form = aiohttp.FormData()
             form.add_field(
@@ -745,8 +782,8 @@ class WebSession:
                     data=form,
                     timeout=aiohttp.ClientTimeout(total=WEB_UPLOAD_TIMEOUT),
                 ) as resp:
-                    body = (await resp.text()).strip()
-                    return resp.status == 200 and body == "1"
+                    body = (await resp.read()).decode("utf-8", errors="replace").strip()
+                    return UploadReply(resp.status, body[:80])
             except (aiohttp.ClientError, TimeoutError, OSError) as err:
                 raise AtlonaWebConnectionError("The firmware upload failed") from err
 

@@ -314,16 +314,17 @@ async def test_firmware_store_rejects_bad_files(hass: HomeAssistant, unit: MockU
     assert hass.data[DOMAIN_DATA].store.records == []
 
 
-async def run_update(hass, entry, tmp_path, name="AT-HDR-M2C-1144.BIN", via_upload=True):
+async def run_update(hass, entry, tmp_path, name="AT-HDR-M2C-1144.BIN", via_upload=True, version="1.1.44"):
     """Drive the update screens up to the confirmation."""
     menu = await choose(hass, await open_options(hass, entry), "firmware")
     form = await choose(hass, menu, "fw_update")
     if via_upload:
         with fake_upload(tmp_path, name, FIRMWARE_BYTES):
-            confirm = await submit(hass, form, {"file": FILE_ID})
+            version_form = await submit(hass, form, {"file": FILE_ID})
     else:
-        confirm = await submit(hass, form, {"stored": hass.data[DOMAIN_DATA].store.records[0].id})
-    return confirm
+        version_form = await submit(hass, form, {"stored": hass.data[DOMAIN_DATA].store.records[0].id})
+    assert version_form["step_id"] == "fw_version"
+    return await submit(hass, version_form, {"version": version})
 
 
 async def finish_update(hass, confirm, extra=None):
@@ -347,6 +348,7 @@ async def test_firmware_update_one_unit(hass: HomeAssistant, old_unit: MockUnit,
     assert confirm["step_id"] == "fw_confirm"
     placeholders = confirm["description_placeholders"]
     assert placeholders["version"] == "1.1.22"
+    assert placeholders["expected"] == "1.1.44"
     assert placeholders["file"] == "AT-HDR-M2C-1144.BIN"
     assert placeholders["size"] == f"{len(FIRMWARE_BYTES):,}"
     assert len(placeholders["sha"]) == 64
@@ -355,7 +357,7 @@ async def test_firmware_update_one_unit(hass: HomeAssistant, old_unit: MockUnit,
     result = await finish_update(hass, confirm)
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "firmware"
-    assert "from version 1.1.22 to version 1.1.44" in result["description_placeholders"]["result"]
+    assert "Updated from version 1.1.22 to version 1.1.44, as expected" in result["description_placeholders"]["result"]
     assert old_unit.fw_uploads == [len(FIRMWARE_BYTES)]
     assert old_unit.commands("^web:REBOOT")
     assert not entry.runtime_data.updating_firmware
@@ -384,7 +386,7 @@ async def test_firmware_update_from_stored_file(hass: HomeAssistant, old_unit: M
     confirm = await run_update(hass, entry, tmp_path, via_upload=False)
     assert confirm["step_id"] == "fw_confirm"
     result = await finish_update(hass, confirm)
-    assert "to version 1.1.44" in result["description_placeholders"]["result"]
+    assert "to version 1.1.44, as expected" in result["description_placeholders"]["result"]
 
 
 async def test_firmware_update_needs_exactly_one_source(
@@ -418,7 +420,7 @@ async def test_firmware_name_must_be_acknowledged(
     assert refused["errors"] == {"base": "name_not_acknowledged"}
     assert not old_unit.fw_uploads
     result = await finish_update(hass, confirm, {"name_ok": True})
-    assert "version" in result["description_placeholders"]["result"]
+    assert "as expected" in result["description_placeholders"]["result"]
     assert old_unit.fw_uploads
 
 
@@ -454,7 +456,7 @@ async def test_firmware_upload_not_accepted(hass: HomeAssistant, old_unit: MockU
     await setup(hass, entry)
     use_temp_firmware_folder(hass, tmp_path)
     result = await finish_update(hass, await run_update(hass, entry, tmp_path))
-    assert "did not accept the upload" in result["description_placeholders"]["result"]
+    assert "did not accept the upload (HTTP 200, reply '0')" in result["description_placeholders"]["result"]
     assert not old_unit.commands("^web:REBOOT")
 
 
@@ -482,3 +484,70 @@ async def test_firmware_delete(hass: HomeAssistant, unit: MockUnit, tmp_path: Pa
     assert not (folder / record.stored_name).exists()
     assert (folder / "someone_elses_file.bin").exists()
     assert store.records == []
+
+
+async def test_version_step_guesses_and_validates(hass: HomeAssistant, old_unit: MockUnit, tmp_path: Path) -> None:
+    """The version box is pre-filled from the file name, refuses non-versions, and is remembered."""
+    entry = entry_for(old_unit)
+    await setup(hass, entry)
+    use_temp_firmware_folder(hass, tmp_path)
+    menu = await choose(hass, await open_options(hass, entry), "firmware")
+    form = await choose(hass, menu, "fw_update")
+    with fake_upload(tmp_path, "AT-HDR-M2C-1144.BIN", FIRMWARE_BYTES):
+        version_form = await submit(hass, form, {"file": FILE_ID})
+    assert version_form["step_id"] == "fw_version"
+    assert version_form["data_schema"]({})["version"] == "1.1.44"
+    assert "only a guess" in version_form["description_placeholders"]["note"]
+    bad = await submit(hass, version_form, {"version": "latest"})
+    assert bad["errors"] == {"version": "invalid_version"}
+    ok = await submit(hass, version_form, {"version": "v1.1.44"})
+    assert ok["step_id"] == "fw_confirm"
+    assert hass.data[DOMAIN_DATA].store.records[0].version == "1.1.44"
+    back = await submit(hass, ok, {"confirm": False})
+    assert "Nothing was sent" in back["description_placeholders"]["result"]
+    assert not old_unit.fw_uploads
+
+
+async def test_wrong_version_entered_fails_the_update(hass: HomeAssistant, old_unit: MockUnit, tmp_path: Path) -> None:
+    """If the version you entered is not what the unit reports afterwards, the update is not a success."""
+    entry = entry_for(old_unit)
+    await setup(hass, entry)
+    use_temp_firmware_folder(hass, tmp_path)
+    confirm = await run_update(hass, entry, tmp_path, version="1.1.50")
+    result = await finish_update(hass, confirm)
+    message = result["description_placeholders"]["result"]
+    assert "reports version 1.1.44, not the 1.1.50" in message
+    assert hass.data[DOMAIN_DATA].store.records[0].verified is False
+
+
+async def test_verified_version_is_offered_next_time(hass: HomeAssistant, old_unit: MockUnit, tmp_path: Path) -> None:
+    """After a proven update the stored file remembers its version for the next unit."""
+    entry = entry_for(old_unit)
+    await setup(hass, entry)
+    use_temp_firmware_folder(hass, tmp_path)
+    await finish_update(hass, await run_update(hass, entry, tmp_path))
+    record = hass.data[DOMAIN_DATA].store.records[0]
+    assert record.verified
+    assert record.version == "1.1.44"
+    menu = await choose(hass, await open_options(hass, entry), "firmware")
+    form = await choose(hass, menu, "fw_update")
+    version_form = await submit(hass, form, {"stored": record.id})
+    assert version_form["data_schema"]({})["version"] == "1.1.44"
+    assert "already restarted and reported this version" in version_form["description_placeholders"]["note"]
+
+
+async def test_upload_step_can_record_a_version(hass: HomeAssistant, unit: MockUnit, tmp_path: Path) -> None:
+    """The store-only upload accepts an optional version and refuses a bad one."""
+    entry = entry_for(unit)
+    await setup(hass, entry)
+    use_temp_firmware_folder(hass, tmp_path)
+    menu = await choose(hass, await open_options(hass, entry), "firmware")
+    form = await choose(hass, menu, "fw_upload")
+    with fake_upload(tmp_path, "AT-HDR-M2C-1144.BIN", FIRMWARE_BYTES):
+        bad = await submit(hass, form, {"file": FILE_ID, "version": "1.1"})
+    assert bad["errors"] == {"version": "invalid_version"}
+    assert hass.data[DOMAIN_DATA].store.records == []
+    with fake_upload(tmp_path, "AT-HDR-M2C-1144.BIN", FIRMWARE_BYTES):
+        good = await submit(hass, form, {"file": FILE_ID, "version": "1.1.44"})
+    assert good["type"] is FlowResultType.MENU
+    assert hass.data[DOMAIN_DATA].store.records[0].version == "1.1.44"

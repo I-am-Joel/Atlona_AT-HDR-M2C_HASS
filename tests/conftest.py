@@ -32,6 +32,7 @@ def fast_timings() -> Generator[None]:
         patch.object(coordinator, "AV_SETTLE_SECONDS", 0.05),
         patch.object(const, "AV_SETTLE_SECONDS", 0.05),
         patch("custom_components.atlona_m2c.firmware.FIRMWARE_REBOOT_DELAY", 0.05),
+        patch("custom_components.atlona_m2c.firmware.FIRMWARE_RESTART_GRACE_SECONDS", 1.5),
         patch("custom_components.atlona_m2c.firmware.FIRMWARE_POLL_SECONDS", 0.05),
         patch("custom_components.atlona_m2c.firmware.FIRMWARE_BACK_STEP_SECONDS", 0.1),
         patch("custom_components.atlona_m2c.firmware.FIRMWARE_WAIT_BACK_SECONDS", 20),

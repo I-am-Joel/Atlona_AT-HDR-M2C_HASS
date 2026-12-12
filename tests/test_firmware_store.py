@@ -14,7 +14,9 @@ from custom_components.atlona_m2c.firmware import (
     FirmwareStore,
     FirmwareStoreError,
     async_update_unit,
+    guess_version,
     looks_like_m2c,
+    normalise_version,
 )
 
 from .conftest import entry_for
@@ -139,7 +141,7 @@ async def test_one_update_at_a_time(hass: HomeAssistant, old_unit: MockUnit) -> 
     await setup(hass, entry)
     lock = asyncio.Lock()
     await lock.acquire()
-    result = await async_update_unit(entry.runtime_data, lock, "AT-HDR-M2C-1144.BIN", CONTENT)
+    result = await async_update_unit(entry.runtime_data, lock, "AT-HDR-M2C-1144.BIN", CONTENT, "1.1.44")
     assert not result.ok
     assert "already running" in result.message
     assert not old_unit.fw_uploads
@@ -151,7 +153,7 @@ async def test_update_leaves_a_notification_and_resumes_polling(
     """The result is posted as a notification and the unit is read again afterwards."""
     entry = entry_for(old_unit)
     await setup(hass, entry)
-    result = await async_update_unit(entry.runtime_data, asyncio.Lock(), "AT-HDR-M2C-1144.BIN", CONTENT)
+    result = await async_update_unit(entry.runtime_data, asyncio.Lock(), "AT-HDR-M2C-1144.BIN", CONTENT, "1.1.44")
     assert result.ok
     assert result.before == "1.1.22"
     assert result.after == "1.1.44"
@@ -160,3 +162,122 @@ async def test_update_leaves_a_notification_and_resumes_polling(
     assert f"atlona_m2c_firmware_{entry.entry_id}" in notifications
     assert entry.runtime_data.data.firmware == "1.1.44"
     assert entry.runtime_data.telnet_online
+
+
+def test_version_guess_and_normalise() -> None:
+    """The file-name guess is only a suggestion, and typed versions are tidied."""
+    assert guess_version("AT-HDR-M2C-1144.BIN") == "1.1.44"
+    assert guess_version("AT-HDR-M2C_v1.1.44.bin") == "1.1.44"
+    assert guess_version("AT-HDR-M2C-1205.bin") == "1.2.5"
+    assert guess_version("firmware.bin") is None
+    assert guess_version("AT-HDR-M2C.bin") is None
+    assert normalise_version(" V1.1.44 ") == "1.1.44"
+    assert normalise_version("1.1") is None
+    assert normalise_version("1.1.44.2") is None
+    assert normalise_version("abc") is None
+
+
+async def test_version_is_remembered_and_old_index_still_loads(hass: HomeAssistant, tmp_path: Path) -> None:
+    """The version (and whether a unit proved it) survives a restart; old records load."""
+    folder = tmp_path / "fw"
+    first = FirmwareStore(hass, folder)
+    record, _ = await first.async_add("AT-HDR-M2C-1144.BIN", CONTENT)
+    assert record.version is None
+    assert not record.verified
+    await first.async_set_version(record.id, "1.1.44")
+    await first.async_set_version(record.id, "1.1.44", verified=True)
+    second = FirmwareStore(hass, folder)
+    await second.async_load()
+    loaded = second.get(record.id)
+    assert loaded is not None
+    assert loaded.version == "1.1.44"
+    assert loaded.verified
+
+
+async def test_update_success_needs_version_and_restart(hass: HomeAssistant, old_unit: MockUnit) -> None:
+    """Success: the unit restarted and reports the expected version; it is recorded as verified."""
+    entry = entry_for(old_unit)
+    await setup(hass, entry)
+    store = FirmwareStore(hass, Path(hass.config.path("fw_ok")))
+    record, _ = await store.async_add("AT-HDR-M2C-1144.BIN", CONTENT)
+    result = await async_update_unit(
+        entry.runtime_data, asyncio.Lock(), record.name, CONTENT, "1.1.44", store, record.id
+    )
+    assert result.ok
+    assert (result.before, result.expected, result.after) == ("1.1.22", "1.1.44", "1.1.44")
+    assert "as expected" in result.message
+    loaded = store.get(record.id)
+    assert loaded is not None
+    assert loaded.version == "1.1.44"
+    assert loaded.verified
+
+
+async def test_update_wrong_expected_version_is_a_failure(hass: HomeAssistant, old_unit: MockUnit) -> None:
+    """The unit restarts on 1.1.44 but 1.1.45 was expected: not a success, and not marked verified."""
+    entry = entry_for(old_unit)
+    await setup(hass, entry)
+    store = FirmwareStore(hass, Path(hass.config.path("fw_bad")))
+    record, _ = await store.async_add("AT-HDR-M2C-1144.BIN", CONTENT)
+    result = await async_update_unit(
+        entry.runtime_data, asyncio.Lock(), record.name, CONTENT, "1.1.45", store, record.id
+    )
+    assert not result.ok
+    assert "reports version 1.1.44, not the 1.1.45" in result.message
+    assert result.after == "1.1.44"
+    assert not store.get(record.id).verified
+
+
+async def test_update_without_restart_is_a_failure(hass: HomeAssistant, old_unit: MockUnit) -> None:
+    """If the unit never restarts, the update is reported as not done and nothing is claimed."""
+    old_unit.reboot_ignored = True
+    entry = entry_for(old_unit)
+    await setup(hass, entry)
+    result = await async_update_unit(
+        entry.runtime_data, asyncio.Lock(), "AT-HDR-M2C-1144.BIN", CONTENT, "1.1.44"
+    )
+    assert not result.ok
+    assert "did not restart" in result.message
+    assert "still running and reports version 1.1.22" in result.message
+    assert old_unit.firmware == "1.1.22"
+
+
+async def test_same_version_reflash_is_judged_by_the_restart(hass: HomeAssistant, unit: MockUnit) -> None:
+    """Re-flashing the version already installed succeeds only if the unit really restarted."""
+    unit.firmware_after = "1.1.44"
+    entry = entry_for(unit)
+    await setup(hass, entry)
+    result = await async_update_unit(
+        entry.runtime_data, asyncio.Lock(), "AT-HDR-M2C-1144.BIN", CONTENT, "1.1.44"
+    )
+    assert result.ok
+    assert "already running that version" in result.message
+    unit.reboot_ignored = True
+    again = await async_update_unit(
+        entry.runtime_data, asyncio.Lock(), "AT-HDR-M2C-1144.BIN", CONTENT, "1.1.44"
+    )
+    assert not again.ok
+    assert "did not restart" in again.message
+
+
+async def test_refused_upload_reports_the_units_reply(hass: HomeAssistant, old_unit: MockUnit) -> None:
+    """The unit's HTTP status and reply are shown, and nothing is restarted."""
+    old_unit.fw_reply = "busy"
+    old_unit.fw_http_status = 503
+    entry = entry_for(old_unit)
+    await setup(hass, entry)
+    result = await async_update_unit(
+        entry.runtime_data, asyncio.Lock(), "AT-HDR-M2C-1144.BIN", CONTENT, "1.1.44"
+    )
+    assert not result.ok
+    assert "HTTP 503, reply 'busy'" in result.message
+    assert not old_unit.commands("^web:REBOOT")
+
+
+async def test_info_page_with_invalid_utf8_is_read(hass: HomeAssistant, unit: MockUnit) -> None:
+    """A byte that is not valid UTF-8 no longer breaks the polling."""
+    unit.bad_bytes = True
+    entry = entry_for(unit)
+    await setup(hass, entry)
+    assert entry.runtime_data.last_update_success
+    assert entry.runtime_data.data.av is not None
+    assert entry.runtime_data.data.av.video_format == "1920x1080p@60"

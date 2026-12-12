@@ -193,3 +193,24 @@ def test_hms() -> None:
     assert parse_hms("00:61:00") is None
     assert format_hms(60) == "00:01:00"
     assert format_hms(86400) == "24:00:00"
+
+
+def test_parse_uptime() -> None:
+    """Uptime is shown as days-hours:minutes:seconds."""
+    from custom_components.atlona_m2c.protocol import parse_uptime
+
+    assert parse_uptime("0-1:0:35") == 3635
+    assert parse_uptime("2-3:4:5") == (2 * 24 + 3) * 3600 + 4 * 60 + 5
+    assert parse_uptime("nonsense") is None
+    assert parse_uptime(None) is None
+
+
+def test_upload_reply() -> None:
+    """Only HTTP 200 with the body 1 counts as accepted, and descriptions are safe to show."""
+    from custom_components.atlona_m2c.protocol import UploadReply
+
+    assert UploadReply(200, "1").accepted
+    assert not UploadReply(200, "0").accepted
+    assert not UploadReply(503, "1").accepted
+    assert UploadReply(200, "").describe() == "HTTP 200, empty reply"
+    assert UploadReply(500, "bad\x00x").describe() == "HTTP 500, reply 'bad?x'"
