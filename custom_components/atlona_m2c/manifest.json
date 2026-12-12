@@ -1,0 +1,13 @@
+{
+  "domain": "atlona_m2c",
+  "name": "Atlona AT-HDR-M2C HASS",
+  "codeowners": ["@I-am-Joel"],
+  "config_flow": true,
+  "dependencies": ["file_upload"],
+  "documentation": "https://github.com/I-am-Joel/Atlona_AT-HDR-M2C_HASS",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/I-am-Joel/Atlona_AT-HDR-M2C_HASS/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

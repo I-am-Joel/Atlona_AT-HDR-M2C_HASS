@@ -1,0 +1,22 @@
+[tool.ruff]
+target-version = "py313"
+line-length = 110
+
+[tool.ruff.lint]
+select = [
+    "A", "ASYNC", "B", "BLE", "C4", "E", "F", "I", "ICN", "ISC", "PGH", "PIE", "PL",
+    "PT", "PYI", "RET", "RSE", "RUF", "SIM", "SLF", "T20", "TCH", "UP", "W",
+]
+ignore = [
+    "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR2004", "PLC0415",
+    "RUF012", "SIM117", "BLE001", "PLW0603", "TC001", "TC002", "TC003",
+    "SIM105", "ASYNC109", "ASYNC110", "PLR0917",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["SLF001", "PLR2004", "S101", "ASYNC110", "PT011", "E501", "PLR0917"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+addopts = "-p no:sugar"

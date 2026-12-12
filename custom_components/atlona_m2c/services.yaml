@@ -1,0 +1,17 @@
+refresh:
+  target:
+    device:
+      integration: atlona_m2c
+    entity:
+      integration: atlona_m2c
+  fields:
+    delay:
+      required: false
+      default: 15
+      selector:
+        number:
+          min: 0
+          max: 3600
+          step: 1
+          unit_of_measurement: s
+          mode: box

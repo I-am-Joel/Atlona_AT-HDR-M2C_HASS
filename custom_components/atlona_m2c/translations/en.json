@@ -1,0 +1,280 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Atlona AT-HDR-M2C HASS › Add a unit",
+        "description": "Enter the unit's IP address and the user name and password it uses for Telnet and for its web page. A separate user created on the unit for Home Assistant is best, because the unit allows only one Telnet session per user.\n\nNot encrypted: the unit's Telnet and web page send the password in clear text, so use this on a trusted network only.",
+        "data": {
+          "host": "IP address",
+          "username": "User name",
+          "password": "Password",
+          "telnet_port": "Telnet port",
+          "web_port": "Web port"
+        },
+        "data_description": {
+          "telnet_port": "23 unless you changed it on the unit.",
+          "web_port": "80 unless you changed it on the unit."
+        }
+      },
+      "reconfigure": {
+        "title": "Atlona AT-HDR-M2C HASS › Change the address Home Assistant uses",
+        "description": "This changes only the address Home Assistant uses to reach {name}. Nothing is written to the unit. The unit that answers must be the same unit: its MAC address is compared (firmware before 1.1.41 cannot report one, so only the model can be checked and a different AT-HDR-M2C at that address would be accepted). To change the unit's own address, use Configure › Unit network settings.",
+        "data": {
+          "host": "IP address",
+          "telnet_port": "Telnet port",
+          "web_port": "Web port"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Atlona AT-HDR-M2C HASS › Sign in again",
+        "description": "The unit refused the stored login for {name}. Enter the user name and password it uses now.",
+        "data": {
+          "username": "User name",
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach the unit's Telnet port. Check the address and the Telnet port.",
+      "invalid_auth": "The unit refused that user name or password.",
+      "user_busy": "The unit says this user is already logged in on another Telnet session (the unit allows one per user). Close that session, or create a separate user on the unit for Home Assistant, and try again.",
+      "no_answer": "The unit accepted the login but did not answer commands. If it stays like this, power-cycle the unit.",
+      "web_login_failed": "Telnet accepted the login but the unit's web page refused it. The same user name and password must work on the web page.",
+      "web_unreachable": "Telnet works but the unit's web page could not be reached. Check the web port.",
+      "different_unit": "A different unit answered at that address (its MAC address does not match). Nothing was changed.",
+      "unknown": "Something unexpected happened. Check the Home Assistant log."
+    },
+    "abort": {
+      "already_configured": "This unit is already set up.",
+      "reconfigure_successful": "The address was updated.",
+      "reauth_successful": "The login was updated."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Atlona AT-HDR-M2C HASS › Configure",
+        "description": "{unit}\n\n{result}",
+        "menu_options": {
+          "poll_interval": "Refresh interval",
+          "broadcast": "Device broadcast (writes to the unit)",
+          "telnet_timeout": "Telnet time-out (writes to the unit)",
+          "network": "Unit network settings (writes to the unit)",
+          "firmware": "Firmware",
+          "finish": "Finish"
+        }
+      },
+      "poll_interval": {
+        "title": "Atlona AT-HDR-M2C HASS › Refresh interval",
+        "description": "How often {unit} is read for the values it does not announce (audio delay, audio and video information). Enter HH:MM:SS, from 00:00:01 to 24:00:00. The default is 00:01:00.",
+        "data": {
+          "interval": "Refresh interval (HH:MM:SS)"
+        }
+      },
+      "broadcast": {
+        "title": "Atlona AT-HDR-M2C HASS › Device broadcast",
+        "description": "This setting is stored in {unit} itself, so saving it writes to the unit. With it on, the unit tells Home Assistant straight away when volume, bass, treble, mute, audio out, HDCP or Prefer Timing is changed elsewhere. With it off, those changes are only noticed at the next refresh.\n\n{error}",
+        "data": {
+          "enabled": "Enable device broadcast"
+        },
+        "data_description": {
+          "enabled": "Enables faster reading of device changes"
+        }
+      },
+      "telnet_timeout": {
+        "title": "Atlona AT-HDR-M2C HASS › Telnet time-out",
+        "description": "How long {unit} keeps an idle Telnet session open. This is stored in the unit, so saving it writes to the unit. It is now {current} seconds. This integration accepts {min} to {max} seconds.",
+        "data": {
+          "seconds": "Telnet time-out (seconds)"
+        }
+      },
+      "network": {
+        "title": "Atlona AT-HDR-M2C HASS › Unit network settings",
+        "description": "THIS WRITES TO THE UNIT. It changes the network settings stored in {unit}, not just the address Home Assistant uses (for that, use Reconfigure on the integration page).\n\nNow: {current} (address type: {address_type}).\n\nStatic needs an address, subnet mask and gateway; the new address must not already answer. DHCP ignores the three boxes.",
+        "data": {
+          "mode": "Address type",
+          "ip_address": "New IP address",
+          "netmask": "Subnet mask",
+          "gateway": "Gateway"
+        }
+      },
+      "network_confirm": {
+        "title": "Atlona AT-HDR-M2C HASS › Confirm the network change",
+        "description": "{question}\n\nThe unit drops its connections while it changes. The change cannot be undone from here except by writing the old settings back.",
+        "data": {
+          "confirm": "Yes, I am sure"
+        }
+      },
+      "firmware": {
+        "title": "Atlona AT-HDR-M2C HASS › Firmware",
+        "description": "{unit}\n\n{result}\n\nStored files (in the folder {folder}): {files}",
+        "menu_options": {
+          "fw_upload": "Store a firmware file from your computer",
+          "fw_update": "Update this unit",
+          "fw_delete": "Delete a stored firmware file",
+          "fw_back": "Back"
+        }
+      },
+      "fw_upload": {
+        "title": "Atlona AT-HDR-M2C HASS › Store a firmware file",
+        "description": "Choose a firmware .bin file on your computer. It is kept in the folder {folder} so it can be used on other units without uploading it again. Nothing is sent to any unit.\n\n{error}",
+        "data": {
+          "file": "Firmware file (.bin)"
+        }
+      },
+      "fw_update": {
+        "title": "Atlona AT-HDR-M2C HASS › Update this unit",
+        "description": "Choose a stored file for {unit}, or upload a different one (it is stored too). Choose one or the other. Nothing is sent yet.\n\n{error}",
+        "data": {
+          "stored": "Stored file",
+          "file": "Or upload a file (.bin)"
+        }
+      },
+      "fw_confirm": {
+        "title": "Atlona AT-HDR-M2C HASS › Confirm the firmware update",
+        "description": "Unit: {unit}\nVersion now: {version}\nFile: {file}\nSize: {size} bytes\nSHA-256: {sha}\n\nThis flashes the unit and restarts it. Do not power it off while it updates. Only this one unit is updated. {name_warning}",
+        "data": {
+          "confirm": "Yes, update this unit now",
+          "name_ok": "The file name does not mention M2C, and I have checked it is the right firmware"
+        }
+      },
+      "fw_delete": {
+        "title": "Atlona AT-HDR-M2C HASS › Delete a stored firmware file",
+        "description": "This removes the chosen file from the folder {folder}. It only offers files this integration stored, and it does not affect any unit.\n\n{error}",
+        "data": {
+          "stored": "Stored file",
+          "confirm": "Yes, delete this file"
+        }
+      }
+    },
+    "progress": {
+      "updating": "Updating {unit}. This takes about a minute and the unit restarts. You can close this window; the update carries on and the result appears as a notification."
+    },
+    "error": {
+      "invalid_interval": "Enter HH:MM:SS between 00:00:01 and 24:00:00.",
+      "write_failed": "The unit did not accept the change. Check the Home Assistant log.",
+      "invalid_ip": "That is not a usable IP address.",
+      "invalid_netmask": "That is not a valid subnet mask.",
+      "invalid_gateway": "The gateway must be an address inside the same network, and not the unit's own address.",
+      "same_ip": "That is the address the unit already has.",
+      "address_in_use": "Something already answers at that address. Choose an unused address.",
+      "already_dhcp": "The unit is already using DHCP.",
+      "store_failed": "That file could not be used. Details are above.",
+      "choose_one": "Choose a stored file or upload one, not both and not neither.",
+      "name_not_acknowledged": "Tick the second box to confirm you have checked this is the right firmware.",
+      "delete_failed": "The file could not be deleted. Details are above."
+    },
+    "abort": {}
+  },
+  "selector": {
+    "network_mode": {
+      "options": {
+        "static": "Static address",
+        "dhcp": "DHCP (the unit's new address will not be known to Home Assistant)"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "audio_format": {
+        "name": "Audio format"
+      },
+      "sample_rate": {
+        "name": "Sampling rate"
+      },
+      "channels": {
+        "name": "Audio channels"
+      },
+      "video_format": {
+        "name": "Video format"
+      },
+      "colour_space": {
+        "name": "Colour space"
+      },
+      "colour_depth": {
+        "name": "Colour depth"
+      },
+      "firmware": {
+        "name": "Firmware version"
+      },
+      "boot_version": {
+        "name": "Boot version"
+      },
+      "ip_address": {
+        "name": "IP address"
+      },
+      "host_name": {
+        "name": "Host name"
+      }
+    },
+    "binary_sensor": {
+      "signal_present": {
+        "name": "Signal present"
+      }
+    },
+    "number": {
+      "volume": {
+        "name": "Volume"
+      },
+      "bass": {
+        "name": "Bass"
+      },
+      "treble": {
+        "name": "Treble"
+      },
+      "audio_delay": {
+        "name": "Audio delay"
+      }
+    },
+    "switch": {
+      "mute": {
+        "name": "Mute"
+      },
+      "audio_out": {
+        "name": "Audio out"
+      },
+      "hdcp": {
+        "name": "HDCP"
+      }
+    },
+    "select": {
+      "prefer_timing": {
+        "name": "Prefer timing"
+      }
+    },
+    "button": {
+      "refresh": {
+        "name": "Refresh"
+      }
+    }
+  },
+  "issues": {
+    "mac_available": {
+      "title": "Switch {name} to its MAC address",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Switch to the MAC address",
+            "description": "{name} was added by its IP address because its old firmware could not report a MAC address. It now reports {mac}. Switch to using that as the unit's permanent ID? All entities are kept."
+          }
+        },
+        "abort": {
+          "entry_gone": "That unit has been removed.",
+          "mac_in_use": "Another unit in Home Assistant already uses that MAC address, so nothing was changed."
+        }
+      }
+    }
+  },
+  "services": {
+    "refresh": {
+      "name": "Refresh",
+      "description": "Reads everything from the chosen units. With a delay, the read happens after that many seconds, which suits scripts that have just changed a source (the unit takes about five seconds to settle).",
+      "fields": {
+        "delay": {
+          "name": "Delay",
+          "description": "Seconds to wait before refreshing. Use 0 to refresh at once."
+        }
+      }
+    }
+  }
+}
