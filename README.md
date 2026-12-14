@@ -1,4 +1,4 @@
-# Atlona_AT-HDR-M2C_HASS
+# Atlona AT-HDR-M2C HASS
 Home Assistant integration for configuring and controlling Atlona AT-HDR-M2C audio converters.
 
 <img width="1154" height="1366" alt="Atlona add device menu" src="https://github.com/user-attachments/assets/e3c7a49f-63ec-47a1-bf2d-5dec9713ab2e" />
