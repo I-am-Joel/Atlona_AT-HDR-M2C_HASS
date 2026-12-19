@@ -120,6 +120,8 @@ def _port() -> selector.NumberSelector:
     )
 
 
+BACK = "back"
+
 class AtlonaConfigFlow(ConfigFlow, domain=DOMAIN):
     """Set up one unit."""
 
@@ -308,6 +310,7 @@ class AtlonaOptionsFlow(OptionsFlow):
         """Create the flow."""
         self._result = ""
         self._network: dict[str, str] = {}
+        self._network_form: dict[str, str] = {}
         self._fw_record: FirmwareRecord | None = None
         self._fw_name = ""
         self._fw_expected = ""
@@ -332,6 +335,15 @@ class AtlonaOptionsFlow(OptionsFlow):
     def _unit_name(self) -> str:
         return self.config_entry.title
 
+    @staticmethod
+    def _back_field() -> dict[Any, Any]:
+        """The tick-box every Configure form carries (forms cannot hold a real button)."""
+        return {vol.Optional(BACK, default=False): selector.BooleanSelector()}
+
+    @staticmethod
+    def _went_back(user_input: dict[str, Any] | None) -> bool:
+        return bool(user_input and user_input.get(BACK))
+
     def _menu(self, step_id: str, options: list[str], **extra: str) -> ConfigFlowResult:
         result, self._result = self._result, ""
         return self.async_show_menu(
@@ -341,6 +353,7 @@ class AtlonaOptionsFlow(OptionsFlow):
         )
 
     def _main_menu(self) -> ConfigFlowResult:
+        self._network_form = {}
         return self._menu(
             "init",
             ["poll_interval", "broadcast", "telnet_timeout", "network", "firmware", "finish"],
@@ -379,6 +392,8 @@ class AtlonaOptionsFlow(OptionsFlow):
         """Set how often the unit is polled."""
         errors: dict[str, str] = {}
         current = self.config_entry.options.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL)
+        if self._went_back(user_input):
+            return self._main_menu()
         if user_input is not None:
             seconds = parse_hms(user_input["interval"])
             if seconds is None:
@@ -395,7 +410,8 @@ class AtlonaOptionsFlow(OptionsFlow):
                 vol.Required(
                     "interval",
                     default=(user_input or {}).get("interval", format_hms(current)),
-                ): _text()
+                ): _text(),
+                **self._back_field(),
             }
         )
         return self.async_show_form(
@@ -414,6 +430,8 @@ class AtlonaOptionsFlow(OptionsFlow):
         errors: dict[str, str] = {}
         data = self._coordinator.data
         current = bool(data.broadcast) if data else False
+        if self._went_back(user_input):
+            return self._main_menu()
         if user_input is not None:
             wanted = bool(user_input["enabled"])
             if wanted == current:
@@ -440,7 +458,12 @@ class AtlonaOptionsFlow(OptionsFlow):
 
     @staticmethod
     def _broadcast_schema(value: bool) -> vol.Schema:
-        return vol.Schema({vol.Required("enabled", default=value): selector.BooleanSelector()})
+        return vol.Schema(
+            {
+                vol.Required("enabled", default=value): selector.BooleanSelector(),
+                **AtlonaOptionsFlow._back_field(),
+            }
+        )
 
     # ------------------------------------------------------------ Telnet time-out
 
@@ -451,6 +474,8 @@ class AtlonaOptionsFlow(OptionsFlow):
         errors: dict[str, str] = {}
         data = self._coordinator.data
         current = (data.telnet_timeout if data else None) or 120
+        if self._went_back(user_input):
+            return self._main_menu()
         if user_input is not None:
             wanted = int(user_input["seconds"])
             if wanted == current:
@@ -472,7 +497,8 @@ class AtlonaOptionsFlow(OptionsFlow):
                         mode=selector.NumberSelectorMode.BOX,
                         unit_of_measurement="s",
                     )
-                )
+                ),
+                **self._back_field(),
             }
         )
         return self.async_show_form(
@@ -497,6 +523,8 @@ class AtlonaOptionsFlow(OptionsFlow):
         cur_mask = (data.netmask if data else None) or "255.255.255.0"
         cur_gw = (data.gateway if data else None) or ""
         on_dhcp = bool(data and data.address_type and "dhcp" in data.address_type.lower())
+        if self._went_back(user_input):
+            return self._main_menu()
         if user_input is not None:
             mode = user_input["mode"]
             ip = user_input.get("ip_address", "").strip()
@@ -512,8 +540,14 @@ class AtlonaOptionsFlow(OptionsFlow):
                 errors["base"] = "already_dhcp"
             if not errors:
                 self._network = {"mode": mode, "ip": ip, "mask": mask, "gateway": gw, "old": cur_ip}
+                self._network_form = {
+                    "mode": mode,
+                    "ip_address": ip,
+                    "netmask": mask,
+                    "gateway": gw,
+                }
                 return await self.async_step_network_confirm()
-        defaults = user_input or {}
+        defaults = user_input or self._network_form
         schema = vol.Schema(
             {
                 vol.Required("mode", default=defaults.get("mode", "dhcp" if on_dhcp else "static")): (
@@ -528,6 +562,7 @@ class AtlonaOptionsFlow(OptionsFlow):
                 vol.Optional("ip_address", default=defaults.get("ip_address", cur_ip)): _text(),
                 vol.Optional("netmask", default=defaults.get("netmask", cur_mask)): _text(),
                 vol.Optional("gateway", default=defaults.get("gateway", cur_gw)): _text(),
+                **self._back_field(),
             }
         )
         return self.async_show_form(
@@ -546,6 +581,8 @@ class AtlonaOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Ask for the final confirmation, then write to the unit."""
         net = self._network
+        if self._went_back(user_input):
+            return await self.async_step_network()
         if user_input is not None:
             if not user_input.get("confirm"):
                 self._result = "Nothing was written to the unit."
@@ -573,7 +610,12 @@ class AtlonaOptionsFlow(OptionsFlow):
             )
         return self.async_show_form(
             step_id="network_confirm",
-            data_schema=vol.Schema({vol.Required("confirm", default=False): selector.BooleanSelector()}),
+            data_schema=vol.Schema(
+                {
+                    vol.Required("confirm", default=False): selector.BooleanSelector(),
+                    **self._back_field(),
+                }
+            ),
             description_placeholders={"unit": self._unit_name, "question": question},
         )
 
@@ -604,11 +646,15 @@ class AtlonaOptionsFlow(OptionsFlow):
         """Store a firmware file from your computer for later use on any unit."""
         errors: dict[str, str] = {}
         message = ""
+        if self._went_back(user_input):
+            return self._firmware_menu()
         if user_input is not None:
             typed = (user_input.get("version") or "").strip()
             version = normalise_version(typed) if typed else None
             if typed and version is None:
                 errors["version"] = "invalid_version"
+            elif not user_input.get("file"):
+                errors["base"] = "no_file"
             else:
                 try:
                     name, content = await self._read_upload(user_input["file"])
@@ -629,8 +675,9 @@ class AtlonaOptionsFlow(OptionsFlow):
             step_id="fw_upload",
             data_schema=vol.Schema(
                 {
-                    vol.Required("file"): self._file_field(),
+                    vol.Optional("file"): self._file_field(),
                     vol.Optional("version"): selector.TextSelector(),
+                    **self._back_field(),
                 }
             ),
             errors=errors,
@@ -650,6 +697,8 @@ class AtlonaOptionsFlow(OptionsFlow):
         """Choose the file for this unit: one already stored, or a fresh upload."""
         errors: dict[str, str] = {}
         message = ""
+        if self._went_back(user_input):
+            return self._firmware_menu()
         if user_input is not None:
             stored_id = user_input.get("stored")
             upload_id = user_input.get("file")
@@ -682,6 +731,7 @@ class AtlonaOptionsFlow(OptionsFlow):
                 )
             )
         fields[vol.Optional("file")] = self._file_field()
+        fields.update(self._back_field())
         return self.async_show_form(
             step_id="fw_update",
             data_schema=vol.Schema(fields),
@@ -694,6 +744,9 @@ class AtlonaOptionsFlow(OptionsFlow):
         record = self._fw_record
         assert record is not None
         errors: dict[str, str] = {}
+        if self._went_back(user_input):
+            self._clear_fw()
+            return await self.async_step_fw_update()
         if user_input is not None:
             version = normalise_version(str(user_input.get("version", "")))
             if version is None:
@@ -720,7 +773,10 @@ class AtlonaOptionsFlow(OptionsFlow):
         return self.async_show_form(
             step_id="fw_version",
             data_schema=vol.Schema(
-                {vol.Required("version", default=default): selector.TextSelector()}
+                {
+                    vol.Required("version", default=default): selector.TextSelector(),
+                    **self._back_field(),
+                }
             ),
             errors=errors,
             description_placeholders={"unit": self._unit_name, "file": record.name, "note": note},
@@ -735,6 +791,8 @@ class AtlonaOptionsFlow(OptionsFlow):
         version = data.firmware if data and data.firmware else "unknown"
         needs_name_ack = not looks_like_m2c(record.name)
         errors: dict[str, str] = {}
+        if self._went_back(user_input):
+            return await self.async_step_fw_version()
         if user_input is not None:
             if not user_input.get("confirm"):
                 self._clear_fw()
@@ -747,6 +805,7 @@ class AtlonaOptionsFlow(OptionsFlow):
         fields: dict[Any, Any] = {vol.Required("confirm", default=False): selector.BooleanSelector()}
         if needs_name_ack:
             fields[vol.Optional("name_ok", default=False)] = selector.BooleanSelector()
+        fields.update(self._back_field())
         return self.async_show_form(
             step_id="fw_confirm",
             data_schema=vol.Schema(fields),
@@ -825,6 +884,8 @@ class AtlonaOptionsFlow(OptionsFlow):
         errors: dict[str, str] = {}
         message = ""
         options = self._record_options()
+        if self._went_back(user_input):
+            return self._firmware_menu()
         if not options:
             self._result = "There are no stored firmware files."
             return self._firmware_menu()
@@ -848,6 +909,7 @@ class AtlonaOptionsFlow(OptionsFlow):
                     )
                 ),
                 vol.Required("confirm", default=False): selector.BooleanSelector(),
+                **self._back_field(),
             }
         )
         return self.async_show_form(

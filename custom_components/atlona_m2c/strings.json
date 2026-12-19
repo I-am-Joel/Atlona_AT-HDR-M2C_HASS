@@ -68,14 +68,16 @@
         "title": "Atlona AT-HDR-M2C HASS › Refresh interval",
         "description": "How often {unit} is read for the values it does not announce (audio delay, audio and video information). Enter HH:MM:SS, from 00:00:01 to 24:00:00. The default is 00:01:00.",
         "data": {
-          "interval": "Refresh interval (HH:MM:SS)"
+          "interval": "Refresh interval (HH:MM:SS)",
+          "back": "Go back without saving"
         }
       },
       "broadcast": {
         "title": "Atlona AT-HDR-M2C HASS › Device broadcast",
         "description": "This setting is stored in {unit} itself, so saving it writes to the unit. With it on, the unit tells Home Assistant straight away when volume, bass, treble, mute, audio out, HDCP or Prefer Timing is changed elsewhere. With it off, those changes are only noticed at the next refresh.\n\n{error}",
         "data": {
-          "enabled": "Enable device broadcast"
+          "enabled": "Enable device broadcast",
+          "back": "Go back without saving"
         },
         "data_description": {
           "enabled": "Enables faster reading of device changes"
@@ -85,7 +87,8 @@
         "title": "Atlona AT-HDR-M2C HASS › Telnet time-out",
         "description": "How long {unit} keeps an idle Telnet session open. This is stored in the unit, so saving it writes to the unit. It is now {current} seconds. This integration accepts {min} to {max} seconds.",
         "data": {
-          "seconds": "Telnet time-out (seconds)"
+          "seconds": "Telnet time-out (seconds)",
+          "back": "Go back without saving"
         }
       },
       "network": {
@@ -95,14 +98,16 @@
           "mode": "Address type",
           "ip_address": "New IP address",
           "netmask": "Subnet mask",
-          "gateway": "Gateway"
+          "gateway": "Gateway",
+          "back": "Go back without saving"
         }
       },
       "network_confirm": {
         "title": "Atlona AT-HDR-M2C HASS › Confirm the network change",
         "description": "{question}\n\nThe unit drops its connections while it changes. The change cannot be undone from here except by writing the old settings back.",
         "data": {
-          "confirm": "Yes, I am sure"
+          "confirm": "Yes, I am sure",
+          "back": "Go back without saving"
         }
       },
       "firmware": {
@@ -120,7 +125,8 @@
         "description": "Choose a firmware .bin file on your computer. It is kept in the folder {folder} so it can be used on other units without uploading it again. The file does not say which version it is, so you can enter it here, or you will be asked when you update a unit. Nothing is sent to any unit.\n\n{error}",
         "data": {
           "file": "Firmware file (.bin)",
-          "version": "Version this file contains (optional, e.g. 1.1.44)"
+          "version": "Version this file contains (optional, e.g. 1.1.44)",
+          "back": "Go back without saving"
         }
       },
       "fw_update": {
@@ -128,7 +134,8 @@
         "description": "Choose a stored file for {unit}, or upload a different one (it is stored too). Choose one or the other. Nothing is sent yet.\n\n{error}",
         "data": {
           "stored": "Stored file",
-          "file": "Or upload a file (.bin)"
+          "file": "Or upload a file (.bin)",
+          "back": "Go back without saving"
         }
       },
       "fw_confirm": {
@@ -136,7 +143,8 @@
         "description": "Unit: {unit}\nVersion now: {version}\nVersion expected after the update: {expected}\nFile: {file}\nSize: {size} bytes\nSHA-256: {sha}\n\nThis flashes the unit and restarts it. Do not power it off while it updates. Only this one unit is updated. {name_warning}",
         "data": {
           "confirm": "Yes, update this unit now",
-          "name_ok": "The file name does not mention M2C, and I have checked it is the right firmware"
+          "name_ok": "The file name does not mention M2C, and I have checked it is the right firmware",
+          "back": "Go back without saving"
         }
       },
       "fw_delete": {
@@ -144,14 +152,16 @@
         "description": "This removes the chosen file from the folder {folder}. It only offers files this integration stored, and it does not affect any unit.\n\n{error}",
         "data": {
           "stored": "Stored file",
-          "confirm": "Yes, delete this file"
+          "confirm": "Yes, delete this file",
+          "back": "Go back without saving"
         }
       },
       "fw_version": {
         "title": "Atlona AT-HDR-M2C HASS › Which version is this file?",
         "description": "Unit: {unit}\nFile: {file}\n\nThe file does not say which firmware version it contains, so please enter it (for example 1.1.44). The update only counts as successful if the unit restarts and then reports exactly this version.\n\n{note}",
         "data": {
-          "version": "Version this file contains"
+          "version": "Version this file contains",
+          "back": "Go back without saving"
         }
       }
     },
@@ -171,7 +181,8 @@
       "choose_one": "Choose a stored file or upload one, not both and not neither.",
       "name_not_acknowledged": "Tick the second box to confirm you have checked this is the right firmware.",
       "delete_failed": "The file could not be deleted. Details are above.",
-      "invalid_version": "Enter a version such as 1.1.44."
+      "invalid_version": "Enter a version such as 1.1.44.",
+      "no_file": "Choose a firmware file, or tick the box to go back."
     },
     "abort": {}
   },

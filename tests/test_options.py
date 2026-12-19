@@ -565,3 +565,112 @@ async def test_upload_is_sent_in_the_unit_page_format(hass: HomeAssistant, old_u
     assert head[1].startswith(b'content-disposition: form-data; name="f"; filename=')
     assert head[2] == b"content-type: application/octet-stream"
     assert old_unit.fw_uploads == [len(FIRMWARE_BYTES)]
+
+
+async def test_back_leaves_simple_forms_without_changing_anything(hass: HomeAssistant, unit: MockUnit) -> None:
+    """Every simple form has a Back tick-box that returns to the menu and saves nothing."""
+    entry = entry_for(unit)
+    await setup(hass, entry)
+    data = entry.runtime_data.data
+    broadcast_before = data.broadcast
+    timeout_before = data.telnet_timeout
+    for step, values in (
+        ("poll_interval", {"interval": "00:00:30"}),
+        ("broadcast", {"enabled": not broadcast_before}),
+        ("telnet_timeout", {"seconds": 300}),
+        ("network", {"mode": "dhcp"}),
+    ):
+        form = await choose(hass, await open_options(hass, entry), step)
+        assert "back" in form["data_schema"].schema
+        menu = await submit(hass, form, {**values, "back": True})
+        assert menu["type"] is FlowResultType.MENU
+        assert menu["step_id"] == "init"
+        assert menu["description_placeholders"]["result"] == ""
+    assert "poll_interval" not in entry.options
+    assert entry.runtime_data.data.broadcast == broadcast_before
+    assert entry.runtime_data.data.telnet_timeout == timeout_before
+    writes = [c for c in unit.commands("^(Broadcast|IPTimeout|IPStatic|IPDHCP)") if not c.endswith(" sta")]
+    assert not writes
+
+
+async def test_back_from_network_confirmation_keeps_what_was_typed(hass: HomeAssistant, unit: MockUnit) -> None:
+    """Back on the confirmation returns to the network form with the same values, then to the menu."""
+    entry = entry_for(unit)
+    await setup(hass, entry)
+    form = await network_form(hass, entry)
+    typed = {"mode": "static", "ip_address": "127.0.0.2", "netmask": "255.255.0.0", "gateway": "127.0.0.254"}
+    with patch("custom_components.atlona_m2c.config_flow.check_new_address", return_value=None):
+        confirm = await submit(hass, form, typed)
+    assert confirm["step_id"] == "network_confirm"
+    assert "back" in confirm["data_schema"].schema
+
+    again = await submit(hass, confirm, {"confirm": True, "back": True})
+    assert again["type"] is FlowResultType.FORM
+    assert again["step_id"] == "network"
+    defaults = again["data_schema"]({})
+    assert defaults["ip_address"] == "127.0.0.2"
+    assert defaults["netmask"] == "255.255.0.0"
+    assert defaults["gateway"] == "127.0.0.254"
+
+    menu = await submit(hass, again, {"mode": "static", "back": True})
+    assert menu["step_id"] == "init"
+    fresh = await choose(hass, menu, "network")
+    assert fresh["data_schema"]({})["ip_address"] != "127.0.0.2"
+    assert not unit.commands("^IP(Static|DHCP)")
+
+
+async def test_back_in_the_firmware_screens(hass: HomeAssistant, old_unit: MockUnit, tmp_path: Path) -> None:
+    """Back steps one level at a time through the update path and sends nothing to the unit."""
+    entry = entry_for(old_unit)
+    await setup(hass, entry)
+    use_temp_firmware_folder(hass, tmp_path)
+
+    confirm = await run_update(hass, entry, tmp_path)
+    assert confirm["step_id"] == "fw_confirm"
+    version = await submit(hass, confirm, {"confirm": True, "back": True})
+    assert version["step_id"] == "fw_version"
+    update = await submit(hass, version, {"version": "1.1.44", "back": True})
+    assert update["step_id"] == "fw_update"
+    firmware = await submit(hass, update, {"back": True})
+    assert firmware["type"] is FlowResultType.MENU
+    assert firmware["step_id"] == "firmware"
+    assert not old_unit.fw_uploads
+
+    # The file chosen for the update was stored; the other firmware forms also go back.
+    form = await choose(hass, firmware, "fw_upload")
+    assert "back" in form["data_schema"].schema
+    firmware = await submit(hass, form, {"back": True})
+    assert firmware["step_id"] == "firmware"
+    form = await choose(hass, firmware, "fw_delete")
+    assert "back" in form["data_schema"].schema
+    stored = hass.data[DOMAIN_DATA].store.records
+    assert len(stored) == 1
+    firmware = await submit(hass, form, {"stored": stored[0].id, "confirm": True, "back": True})
+    assert firmware["step_id"] == "firmware"
+    assert len(hass.data[DOMAIN_DATA].store.records) == 1
+
+
+async def test_upload_form_without_a_file_is_refused(hass: HomeAssistant, unit: MockUnit, tmp_path: Path) -> None:
+    """The file box is optional so Back works, so a missing file is refused with a message."""
+    entry = entry_for(unit)
+    await setup(hass, entry)
+    use_temp_firmware_folder(hass, tmp_path)
+    menu = await choose(hass, await open_options(hass, entry), "firmware")
+    form = await choose(hass, menu, "fw_upload")
+    result = await submit(hass, form, {})
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "no_file"}
+    assert hass.data[DOMAIN_DATA].store.records == []
+
+
+async def test_device_record_gains_the_mac_without_deprecated_calls(hass: HomeAssistant, unit: MockUnit) -> None:
+    """The MAC is added to the device's connections and the existing ones are kept."""
+    from homeassistant.helpers import device_registry as dr
+
+    entry = entry_for(unit)
+    await setup(hass, entry)
+    registry = dr.async_get(hass)
+    devices = dr.async_entries_for_config_entry(registry, entry.entry_id)
+    assert devices
+    macs = {value for kind, value in devices[0].connections if kind == dr.CONNECTION_NETWORK_MAC}
+    assert macs == {entry.runtime_data.data.mac}

@@ -189,7 +189,7 @@ def _sync(hass: HomeAssistant, entry: AtlonaConfigEntry, coordinator: AtlonaCoor
         if data.firmware and device.sw_version != data.firmware:
             changes["sw_version"] = data.firmware
         if data.mac and (CONNECTION_NETWORK_MAC, data.mac) not in device.connections:
-            changes["merge_connections"] = {(CONNECTION_NETWORK_MAC, data.mac)}
+            changes["new_connections"] = {*device.connections, (CONNECTION_NETWORK_MAC, data.mac)}
         if changes:
             dev_reg.async_update_device(device.id, **changes)
 
