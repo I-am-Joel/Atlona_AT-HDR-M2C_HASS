@@ -163,6 +163,9 @@ class AtlonaCoordinator(DataUpdateCoordinator[UnitData]):
         self._need_identity = True
         self._suspended = False
         self._closing = False
+        # Set when the unit refuses the stored login; nothing reconnects until the
+        # user signs in again (which reloads the entry with a fresh coordinator).
+        self._auth_failed = False
         self.telnet_online = False
         self.updating_firmware = False
 
@@ -300,8 +303,28 @@ class AtlonaCoordinator(DataUpdateCoordinator[UnitData]):
     # ------------------------------------------------------------ reconnecting
 
     @callback
+    def _stop_retrying(self, err: AtlonaError) -> None:
+        """The unit refused the stored login: stop every retry until the user signs in again."""
+        if not self._auth_failed:
+            self._auth_failed = True
+            _LOGGER.warning(
+                "%s refused the stored user name or password, so reconnecting has stopped. "
+                "Sign in again from the Home Assistant notification (%s)",
+                self.host,
+                err,
+            )
+        if self._reconnect_unsub is not None:
+            self._reconnect_unsub()
+            self._reconnect_unsub = None
+
+    @callback
     def _schedule_reconnect(self) -> None:
-        if self._reconnect_unsub is not None or self._closing or self._suspended:
+        if (
+            self._reconnect_unsub is not None
+            or self._closing
+            or self._suspended
+            or self._auth_failed
+        ):
             return
         delay = RECONNECT_DELAYS[min(self._reconnect_index, len(RECONNECT_DELAYS) - 1)]
         self._reconnect_index += 1
@@ -309,14 +332,15 @@ class AtlonaCoordinator(DataUpdateCoordinator[UnitData]):
 
     async def _reconnect_job(self, _now: datetime) -> None:
         self._reconnect_unsub = None
-        if self._closing or self._suspended:
+        if self._closing or self._suspended or self._auth_failed:
             return
         try:
             async with self._op_lock:
                 data = replace(self.data) if self.data else UnitData()
                 await self._ensure_telnet()
                 await self._read_everything(data)
-        except ConfigEntryAuthFailed:
+        except AtlonaAuthError as err:
+            self._stop_retrying(err)
             self.config_entry.async_start_reauth(self.hass)
             return
         except (AtlonaError, UpdateFailed) as err:
@@ -337,6 +361,7 @@ class AtlonaCoordinator(DataUpdateCoordinator[UnitData]):
                 await self._ensure_telnet()
                 await self._poll(data)
         except AtlonaAuthError as err:
+            self._stop_retrying(err)
             raise ConfigEntryAuthFailed(str(err)) from err
         except AtlonaBusyError as err:
             self._schedule_reconnect()
@@ -551,6 +576,7 @@ class AtlonaCoordinator(DataUpdateCoordinator[UnitData]):
         except AtlonaCommandError as err:
             raise HomeAssistantError(f"The unit refused {command} {text}") from err
         except AtlonaAuthError as err:
+            self._stop_retrying(err)
             self.config_entry.async_start_reauth(self.hass)
             raise HomeAssistantError("The unit refused the login") from err
         except AtlonaError as err:

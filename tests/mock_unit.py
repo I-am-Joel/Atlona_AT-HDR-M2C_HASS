@@ -70,6 +70,7 @@ class MockUnit:
         self.web_logged: set[str] = set()
         self.log: list[str] = []
         self.silent = False  # accept login, then answer nothing
+        self.refused_logins = 0  # Telnet logins refused for a wrong password
         self.refuse: set[str] = set()  # commands that get "Command FAILED"
         self.fw_status_sequence: list[int] = [1, 65]
         self.fw_uploads: list[int] = []
@@ -162,6 +163,7 @@ class MockUnit:
             if password is None:
                 return
             if self.users.get(name) != password:
+                self.refused_logins += 1
                 writer.write(b"\r\nPlease Try Again\r\n")
                 await writer.drain()
                 return

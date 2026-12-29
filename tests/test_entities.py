@@ -222,6 +222,45 @@ async def test_wrong_password_starts_reauth(hass: HomeAssistant, unit: MockUnit)
     assert any(flow["context"]["source"] == "reauth" for flow in hass.config_entries.flow.async_progress())
 
 
+async def test_password_changed_on_running_unit_stops_retries(
+    hass: HomeAssistant, unit: MockUnit
+) -> None:
+    """A refused password stops the reconnecting and asks for a new one."""
+    entry = entry_for(unit)
+    await setup(hass, entry)
+    assert entry.state is ConfigEntryState.LOADED
+
+    unit.users["hass"] = "changed"
+    await unit.drop_sessions()
+
+    def reauth_flows() -> list[dict]:
+        return [
+            flow
+            for flow in hass.config_entries.flow.async_progress()
+            if flow["context"]["source"] == "reauth"
+        ]
+
+    await wait_for(lambda: bool(reauth_flows()), seconds=5)
+    assert reauth_flows()
+
+    # The unit must not be hammered with the old password while the prompt is open.
+    refused = unit.refused_logins
+    assert refused >= 1
+    await asyncio.sleep(1.0)
+    assert unit.refused_logins == refused
+
+    # Signing in again with the new password brings the unit back.
+    result = await hass.config_entries.flow.async_configure(
+        reauth_flows()[0]["flow_id"], {"username": "hass", "password": "changed"}
+    )
+    assert result["reason"] == "reauth_successful"
+    await hass.async_block_till_done()
+    await wait_for(lambda: entry.state is ConfigEntryState.LOADED, seconds=5)
+    await wait_for(
+        lambda: hass.states.get(eid(hass, entry, "number", "volume")).state == "-20", seconds=5
+    )
+
+
 async def test_refresh_button_and_action(hass: HomeAssistant, unit: MockUnit) -> None:
     """The button reads now; the action reads after its delay."""
     entry = entry_for(unit)
